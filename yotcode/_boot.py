@@ -49,6 +49,100 @@ def _has_launcher(scripts: Path) -> bool:
     return (scripts / "yot.exe").exists() or (scripts / "yot").exists()
 
 
+# 两个命令行入口都要能直接用，缺一个都不算配置完成。
+_SHIM_NAMES = ("yot", "yotcode")
+
+
+def _is_user_dir(path: Path) -> bool:
+    """只允许用户目录下的 PATH 条目被写入转发脚本，绝不碰系统目录。"""
+    try:
+        resolved = path.resolve()
+        roots = [Path.home().resolve()]
+        for env_name in ("LOCALAPPDATA", "APPDATA"):
+            value = os.environ.get(env_name)
+            if value:
+                roots.append(Path(value).resolve())
+        return any(resolved == root or root in resolved.parents for root in roots)
+    except OSError:
+        return False
+
+
+def _shim_dirs(exclude: Path) -> list[Path]:
+    """从当前 PATH 中挑出可以安全放置转发脚本的用户目录。"""
+    result: list[Path] = []
+    seen: set[Path] = set()
+    try:
+        excluded = exclude.resolve()
+    except OSError:
+        excluded = exclude
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if not entry:
+            continue
+        try:
+            directory = Path(entry).expanduser()
+            if not directory.is_absolute() or not directory.is_dir():
+                continue
+            resolved = directory.resolve()
+            if resolved == excluded or resolved in seen or not _is_user_dir(directory):
+                continue
+            # pip 构建隔离环境的临时 Scripts 也可能在用户 Temp 下，别把脚本写进去。
+            if "pip-build-env" in str(directory).lower():
+                continue
+            seen.add(resolved)
+            result.append(directory)
+        except OSError:
+            continue
+    return result
+
+
+def _shim_text(name: str, scripts: Path) -> str:
+    """生成转发脚本：直接调用 pip 安装的真实 launcher。"""
+    executable = scripts / (f"{name}.exe" if os.name == "nt" else name)
+    if os.name == "nt":
+        # 用 .cmd 而不是 .exe：无需管理员权限，也不会覆盖 pip 装的启动器。
+        return f'@echo off\r\n"{executable}" %*\r\n'
+    return f'#!/bin/sh\nexec "{executable}" "$@"\n'
+
+
+def ensure_command_shims(scripts: Path, require_launcher: bool = True) -> list[Path]:
+    """在已有 PATH 的用户目录里放 yot / yotcode 转发脚本。
+
+    Windows 下子进程改不了父终端的环境变量：只写注册表的话，用户敲完 pip
+    install 的**当前窗口**依然找不到命令。这些转发脚本放进当前 PATH 中已存在
+    的用户目录（典型是 %LOCALAPPDATA%\\Microsoft\\WindowsApps），安装命令一返回
+    就能直接敲 yot。注册表 PATH 仍然照常写入，保证换环境后也长期可用。
+
+    require_launcher=False 供 pip 构建阶段使用：那时 yot.exe 还没被复制进
+    Scripts，但目录已经确定，可以先放好转发脚本。
+    """
+    if require_launcher and not _has_launcher(scripts):
+        return []
+    created: list[Path] = []
+    for directory in _shim_dirs(scripts):
+        written = False
+        for name in _SHIM_NAMES:
+            target = directory / (f"{name}.cmd" if os.name == "nt" else name)
+            text = _shim_text(name, scripts)
+            try:
+                if (
+                    target.exists()
+                    and target.read_bytes().decode("utf-8", errors="replace") == text
+                ):
+                    written = True
+                    continue
+                # newline="" 防止 Windows 把 \r\n 再翻译成 \r\r\n / \n。
+                with target.open("w", encoding="utf-8", newline="") as fh:
+                    fh.write(text)
+                if os.name != "nt":
+                    target.chmod(0o755)
+                written = True
+            except OSError:
+                break
+        if written:
+            created.append(directory)
+    return created
+
+
 def add_user_path(directory: Path) -> bool:
     """把目录写进用户级 PATH（幂等），返回本次是否真的写入。
 
@@ -127,6 +221,9 @@ def ensure_path() -> None:
             return
 
         add_user_path(scripts)
+        # 顺手补上当前 PATH 里的转发脚本：老版本安装过的用户只要运行过一次
+        # python，就能在当前终端直接用 yot，不必手工配环境变量。
+        ensure_command_shims(scripts)
     except Exception:
         # .pth 在解释器启动早期执行，任何异常都必须吞掉。
         pass

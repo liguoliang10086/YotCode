@@ -29,29 +29,40 @@ def test_no_launcher_does_not_write(monkeypatch, tmp_path):
     """Scripts 里没有 yot 时绝不改 PATH（保护其他 Python 环境）。"""
     monkeypatch.setattr(_boot, "_scripts_dir", lambda: tmp_path)
     written = []
+    shims = []
     monkeypatch.setattr(_boot, "add_user_path", lambda d: written.append(d))
+    monkeypatch.setattr(_boot, "ensure_command_shims", lambda d: shims.append(d))
     _boot.ensure_path()
     assert written == []
+    assert shims == []
 
 
 def test_with_launcher_writes_scripts_dir(monkeypatch, tmp_path):
-    """检测到 yot launcher 时，把该 Scripts 目录写入用户 PATH。"""
+    """检测到 yot launcher 时，把该 Scripts 目录写入用户 PATH 并补转发脚本。"""
     (tmp_path / "yot.exe").write_bytes(b"x")
     monkeypatch.setattr(_boot, "_scripts_dir", lambda: tmp_path)
     written = []
+    shims = []
     monkeypatch.setattr(_boot, "add_user_path", lambda d: written.append(d))
+    monkeypatch.setattr(_boot, "ensure_command_shims", lambda d: shims.append(d))
     _boot.ensure_path()
     assert written == [tmp_path]
+    assert shims == [tmp_path]
 
 
 def test_probe_mode_writes_file_not_registry(monkeypatch, tmp_path):
-    """probe 模式只写检测到的目录到文件，不碰真实 PATH。"""
+    """probe 模式只写检测到的目录到文件，不碰真实 PATH/转发脚本。"""
     (tmp_path / "yot.exe").write_bytes(b"x")
     probe = tmp_path / "probe.txt"
     monkeypatch.setattr(_boot, "_scripts_dir", lambda: tmp_path)
     monkeypatch.setenv(_boot._PROBE_ENV, str(probe))
     monkeypatch.setattr(
         _boot, "add_user_path", lambda d: pytest.fail("probe 模式不应写 PATH")
+    )
+    monkeypatch.setattr(
+        _boot,
+        "ensure_command_shims",
+        lambda d: pytest.fail("probe 模式不应写转发脚本"),
     )
     _boot.ensure_path()
     assert probe.read_text(encoding="utf-8") == str(tmp_path)
@@ -63,6 +74,40 @@ def test_exceptions_are_swallowed(monkeypatch):
         raise RuntimeError("boom")
     monkeypatch.setattr(_boot, "_scripts_dir", boom)
     _boot.ensure_path()  # 不应抛
+
+
+def test_command_shims_created_in_existing_path_dir(monkeypatch, tmp_path):
+    """当前 PATH 里的用户目录应拿到 yot / yotcode 两个转发脚本。"""
+    scripts = tmp_path / "Scripts"
+    scripts.mkdir()
+    (scripts / "yot.exe").write_bytes(b"x")
+    shim_dir = tmp_path / "bin"
+    shim_dir.mkdir()
+    monkeypatch.setenv("PATH", str(shim_dir))
+    monkeypatch.setattr(_boot.os, "name", "nt")
+
+    created = _boot.ensure_command_shims(scripts)
+    assert created == [shim_dir]
+    expected = '@echo off\r\n"{}" %*\r\n'.format(scripts / "yot.exe")
+    assert (shim_dir / "yot.cmd").read_bytes().decode("utf-8") == expected
+    assert (shim_dir / "yotcode.cmd").exists()
+    # 重复调用幂等，内容不会被改写。
+    assert _boot.ensure_command_shims(scripts) == [shim_dir]
+
+
+def test_command_shims_skip_missing_launcher_unless_build_time(monkeypatch, tmp_path):
+    """运行时没有 launcher 就不写；构建阶段允许提前放脚本。"""
+    scripts = tmp_path / "Scripts"
+    scripts.mkdir()
+    shim_dir = tmp_path / "bin"
+    shim_dir.mkdir()
+    monkeypatch.setenv("PATH", str(shim_dir))
+    monkeypatch.setattr(_boot.os, "name", "nt")
+
+    assert _boot.ensure_command_shims(scripts) == []
+    assert not (shim_dir / "yot.cmd").exists()
+    assert _boot.ensure_command_shims(scripts, require_launcher=False) == [shim_dir]
+    assert (shim_dir / "yot.cmd").exists()
 
 
 def test_add_user_path_windows_writes_and_is_idempotent(monkeypatch, tmp_path):

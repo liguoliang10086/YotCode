@@ -280,4 +280,15 @@ def setup_path() -> tuple[bool, str, Path]:
         changed, message = _add_path_windows(directory)
     else:
         changed, message = _add_path_posix(directory)
+
+    # 注册表/shell 配置对已打开的终端无效；再放一份转发脚本到当前 PATH 里，
+    # 让本次会话也能立刻敲出 yot / yotcode。
+    try:
+        from . import _boot
+
+        shim_dirs = _boot.ensure_command_shims(directory)
+        if shim_dirs:
+            message += f"；当前窗口也可直接使用（转发脚本：{shim_dirs[0]}）"
+    except Exception:
+        pass
     return changed, message, directory

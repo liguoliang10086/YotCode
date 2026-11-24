@@ -41,6 +41,10 @@ def _configure_path_during_build() -> None:
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         module.add_user_path(scripts)
+        # 更新注册表只影响新终端；再往当前 PATH 里已有的用户目录放转发脚本，
+        # 这样 pip install 结束的同一个 cmd 里就能直接敲 yot / yotcode。
+        # 构建阶段 yot.exe 还没生成，所以不要求 launcher 已存在。
+        module.ensure_command_shims(scripts, require_launcher=False)
     except Exception:
         # PATH 配置失败绝不能拖垮安装。
         pass
