@@ -9,6 +9,24 @@
 无头模式支持 text / json / stream-json 三种输出，适合脚本调用；
 权限弹窗在非交互环境下无法显示，所以需要提前用 --allowedTools 或
 --permission-mode bypassPermissions 放行。
+
+小白导读：
+  这是程序的“总大门”。它先读命令行参数，再决定进哪条路：有屏幕就开 Textual 界面，
+  用 -p 或被管道调用就走无头模式。无头模式下也没有完全放弃人机交互——如果还是
+  终端，会用 y/a/n 文字问答代替弹窗；如果连终端都没有，就按安全策略拒绝危险操作。
+
+Java 背景速览（本文件常见写法）
+--------------------------------
+* ``argparse``：标准库命令行参数解析器，类似 Java 的 Apache Commons CLI；
+  ``parser.add_argument("--model")`` 就是声明一个命令行选项。
+* ``def main(argv: list[str] | None = None) -> int:``：入口函数；返回 int 当退出码，
+  最后由 ``sys.exit(main())`` 交给操作系统，类似 Java 的 System.exit(code)。
+* ``async def`` / ``await``：异步函数。Java 里要写 CompletableFuture 或协程库，
+  Python 用 async/await 语法直接表达“等一个耗时操作但不卡住整个程序”。
+* ``sys.stdin.isatty()``：判断输入是否来自真实终端；管道/CI 里是 False。
+* ``try/except`` + ``print(..., file=sys.stderr)``：往标准错误输出打印，
+  类似 Java 的 System.err.println。
+* 缩进代替大括号：Python 用 4 个空格表示代码块，同一个块里缩进必须一致。
 """
 
 from __future__ import annotations
@@ -33,7 +51,6 @@ from .config import (
     Config,
     build_config,
     home_dir,
-    migrate_legacy_dirs,
 )
 from .permissions import PermissionDecision
 from .providers import create_provider
@@ -43,7 +60,18 @@ from .tools import create_tools
 from .types import Block
 from .utils import configure_stdio, format_duration, human_tokens
 
+# Console 是 rich 库提供的“美化输出”对象，类似一个更高级的 System.out/System.err。
+# highlight=False：关掉 rich 的自动语法高亮。
+#   默认情况下 rich 会把数字、字符串、关键字染成不同颜色；但这里很多输出是
+#   中文提示、路径、JSON 片段，自动高亮反而会让颜色乱跳、干扰阅读，所以关掉。
 console = Console(highlight=False)
+
+# 第二个 Console 指向 stderr（标准错误输出），而不是 stdout（标准输出）。
+# stderr=True 等价于 Java 的 System.err。
+# 为什么分开？
+#   - 正常结果写 stdout，可以被管道/重定向捕获；
+#   - 提示、警告、错误写 stderr，即使把结果重定向到文件，用户仍能在屏幕上看到问题。
+# 同样关掉 highlight，理由同上。
 err_console = Console(stderr=True, highlight=False)
 
 
@@ -64,7 +92,7 @@ class PrintCallbacks(AgentCallbacks):
         self.text_parts.append(text)
         if self.json_mode == "stream-json":
             print(
-                json.dumps({"type": "text_delta", "text": text}, ensure_ascii=False),
+                json.dumps({"type": "text_delta", "text": text}, ensure_ascii=False),  # 把 Python 对象序列化成 JSON 字符串
                 flush=True,
             )
         elif self.json_mode is None:
@@ -74,7 +102,7 @@ class PrintCallbacks(AgentCallbacks):
     def on_thinking(self, text: str) -> None:
         if self.json_mode == "stream-json":
             print(
-                json.dumps(
+                json.dumps(  # 把 Python 对象序列化成 JSON 字符串
                     {"type": "thinking_delta", "text": text}, ensure_ascii=False
                 ),
                 flush=True,
@@ -85,7 +113,7 @@ class PrintCallbacks(AgentCallbacks):
     def on_tool_start(self, block) -> None:
         if self.json_mode == "stream-json":
             print(
-                json.dumps(
+                json.dumps(  # 把 Python 对象序列化成 JSON 字符串
                     {
                         "type": "tool_use",
                         "id": block.id,
@@ -104,7 +132,7 @@ class PrintCallbacks(AgentCallbacks):
     def on_tool_result(self, block, result, duration: float) -> None:
         if self.json_mode == "stream-json":
             print(
-                json.dumps(
+                json.dumps(  # 把 Python 对象序列化成 JSON 字符串
                     {
                         "type": "tool_result",
                         "tool_use_id": block.id,
@@ -126,7 +154,7 @@ class PrintCallbacks(AgentCallbacks):
     def on_notice(self, message: str, level: str = "info") -> None:
         if self.json_mode == "stream-json":
             print(
-                json.dumps(
+                json.dumps(  # 把 Python 对象序列化成 JSON 字符串
                     {"type": "notice", "level": level, "message": message},
                     ensure_ascii=False,
                 ),
@@ -145,7 +173,7 @@ class PrintCallbacks(AgentCallbacks):
     def on_usage(self, usage, cost, total_usage, total_cost) -> None:
         if self.json_mode == "stream-json":
             print(
-                json.dumps(
+                json.dumps(  # 把 Python 对象序列化成 JSON 字符串
                     {
                         "type": "usage",
                         "usage": usage.to_dict(),
@@ -529,7 +557,7 @@ async def run_headless(
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     elif args.output_format == "stream-json":
         print(
-            json.dumps(
+            json.dumps(  # 把 Python 对象序列化成 JSON 字符串
                 {
                     "type": "result",
                     "subtype": "success",
@@ -619,11 +647,6 @@ def main(argv: list[str] | None = None) -> int:
         err_console.print("模板内容预览（settings.json）：", style="bold")
         err_console.print(SETTINGS_TEMPLATE, style="dim")
         return 0
-
-    # 老版本（claudepy）的配置目录自动搬到新名字（yotcode）。
-    # 必须放在读配置之前，否则老的 settings.json 根本找不到。
-    for note in migrate_legacy_dirs(cwd):
-        err_console.print(f"已迁移配置目录：{note}", style="dim")
 
     # --allowedTools "Read,Grep" 这种逗号分隔的写法，统一拆成列表
     merged_allowed = _flatten(args.allowed_tools)

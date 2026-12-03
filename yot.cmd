@@ -1,4 +1,40 @@
 @echo off
-REM YotCode launcher. Same as run.cmd; kept as the "yot" entry point.
+REM ============================================================================
+REM yot.cmd —— run.cmd 的“别名”启动器
+REM
+REM 它本身不干活，只做一件事：把用户敲的 yot 命令转发给 run.cmd。
+REM 所以在这三个文件里：
+REM   setup.cmd : 准备环境（只在第一次/环境坏掉时用）
+REM   run.cmd   : 真正负责启动（UTF-8、清屏、找虚拟环境、传参数）
+REM   yot.cmd   : 给别人一个更短、更像正式命令的名字
+REM
+REM 批处理语法速览：
+REM   %~dp0  : 当前 .cmd 文件所在目录
+REM   %*     : 用户写在这个命令后面的全部参数
+REM   call   : 调用另一个 .cmd，等它执行完再回到这里
+REM   endlocal : 结束局部环境变量作用域（和 setlocal 配对）
+REM ============================================================================
+
+REM ----------------------------------------------------------------------------
+REM 这几个记号展开了讲：
+REM   @echo off : cmd 默认会“先打印命令、再执行”。echo off 关掉打印；
+REM               前面的 @ 表示连 echo off 这一行自己也别打印。
+REM   echo      : 往屏幕输出文字的命令，例如 echo 你好 会显示“你好”。
+REM   REM       : 注释（Remark），整行机器忽略、什么都不显示，只给人看。
+REM   call      : 调用另一个 .cmd 文件；不加 call 的话，执行完不会回到本文件。
+REM   endlocal  : 结束环境变量沙盒。本文件虽然没写 setlocal，写 endlocal 不报错，
+REM               保留它只是为了和另外两个脚本风格一致，不影响运行结果。
+REM ----------------------------------------------------------------------------
+
+REM 调用同目录下的 run.cmd，并把所有参数原样转过去。
+REM 例如输入：yot.cmd --mock
+REM 等价于执行：run.cmd --mock
+REM
+REM 为什么用 call？
+REM   在 .cmd 文件里直接写另一个 .cmd 的名字，执行完不会回来；
+REM   加 call 才会“调用完返回”，所以这里必须写 call。
 call "%~dp0run.cmd" %*
+
+REM 结束环境变量作用域。原脚本虽然没写 setlocal，这里保留 endlocal 是为了对称，
+REM 在批处理里单独写 endlocal 不会报错，也不会影响返回码。
 endlocal

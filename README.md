@@ -247,7 +247,7 @@ DEEPSEEK_API_KEY=sk-示例0000000000000000000000000000
 
 - **`openai` 类**：这类接口由很多不同厂商提供，地址各不相同。好消息是——用各家专用
   Key（`DEEPSEEK_API_KEY` / `DASHSCOPE_API_KEY` 等）时，程序会**自动识别**对应的
-  `baseUrl`，所以也可以不写。但如果你用**通用 Key**（`OPENAI_API_KEY` / `CCPY_API_KEY`）
+  `baseUrl`，所以也可以不写。但如果你用**通用 Key**（`OPENAI_API_KEY` / `YOTCODE_API_KEY`）
   或**自建服务**（Ollama / vLLM / 网关），就必须显式给出 `baseUrl`，否则不知道往哪发请求。
 
   地址也可以放 `.env`：`OPENAI_BASE_URL=https://api.deepseek.com/v1`，
@@ -553,12 +553,12 @@ cp examples/settings.deepseek.json .yotcode/settings.json
 # DASHSCOPE_API_KEY=sk-你的密钥                       # 通义千问，自动识别
 # MOONSHOT_API_KEY=sk-你的密钥                        # Kimi，自动识别
 # ZHIPUAI_API_KEY=你的密钥                            # 智谱 GLM，自动识别
-# CCPY_API_KEY=sk-你的密钥                            # 通用 openai key（旧名）
+# YOTCODE_API_KEY=sk-你的密钥                         # 通用 openai key
 
 # ---- 模型 / 供应商 / shell ----
-# CCPY_MODEL=claude-sonnet-4-5
-# CCPY_PROVIDER=anthropic                             # 或 openai
-# CCPY_SHELL=bash
+# YOTCODE_MODEL=claude-sonnet-4-5
+# YOTCODE_PROVIDER=anthropic                          # 或 openai
+# YOTCODE_SHELL=bash
 
 # ---- 联网搜索 ----
 # BRAVE_API_KEY=你的密钥

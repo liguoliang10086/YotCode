@@ -11,10 +11,10 @@
   8. attachments.py  图片/文件附件：路径、剪贴板截图 → 内容块
   9. ui/             Textual 终端界面（app / widgets / modals / render）
 
-命令行入口是 `yot`（老名字 claudepy / ccpy 仍然可用）。
+命令行入口是 `yot` / `yotcode`。
 
 更完整的架构说明见 docs/代码导读.md。
 """
 
-__version__ = "0.1.0"
-__all__ = ["__version__"]
+__version__ = "0.1.0"  # 给变量 __version__ 赋值；冒号后面是类型提示，不强制检查
+__all__ = ["__version__"]  # 给变量 __all__ 赋值；冒号后面是类型提示，不强制检查
